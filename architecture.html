@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WhisperKit Android — On-Device ASR Pipeline</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:ital,wght@0,300;0,400;0,600;1,300&display=swap');
+
+  :root {
+    --bg: #0a0c10;
+    --surface: #111418;
+    --border: #1e2430;
+    --accent: #00e5ff;
+    --accent2: #7c3aed;
+    --accent3: #10b981;
+    --warn: #f59e0b;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --mono: 'Space Mono', monospace;
+    --sans: 'DM Sans', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .page { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 60px 32px; }
+
+  /* Header */
+  header { text-align: center; margin-bottom: 72px; }
+
+  .badge-row {
+    display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+    margin-bottom: 28px;
+  }
+  .badge {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+    padding: 4px 10px; border-radius: 3px; border: 1px solid;
+  }
+  .badge-cyan   { color: var(--accent);  border-color: rgba(0,229,255,.3);  background: rgba(0,229,255,.07); }
+  .badge-purple { color: #a78bfa;        border-color: rgba(124,58,237,.3); background: rgba(124,58,237,.07); }
+  .badge-green  { color: var(--accent3); border-color: rgba(16,185,129,.3); background: rgba(16,185,129,.07); }
+  .badge-amber  { color: var(--warn);    border-color: rgba(245,158,11,.3); background: rgba(245,158,11,.07); }
+
+  h1 {
+    font-family: var(--mono); font-size: clamp(22px, 4vw, 38px);
+    font-weight: 700; letter-spacing: -.02em; line-height: 1.15;
+    color: #fff; margin-bottom: 14px;
+  }
+  h1 span { color: var(--accent); }
+
+  .subtitle {
+    font-size: 15px; color: var(--muted); line-height: 1.7;
+    max-width: 620px; margin: 0 auto;
+  }
+
+  /* Section label */
+  .section-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .18em;
+    color: var(--accent); text-transform: uppercase; margin-bottom: 20px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .section-label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+  h2 {
+    font-size: 20px; font-weight: 600; color: #fff;
+    margin-bottom: 28px;
+  }
+
+  section { margin-bottom: 72px; }
+
+  /* Pipeline flow */
+  .pipeline {
+    display: flex; flex-direction: column; align-items: center; gap: 0;
+  }
+
+  .pipe-node {
+    width: 100%; max-width: 640px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 24px;
+    position: relative;
+    transition: border-color .2s, transform .2s;
+  }
+  .pipe-node:hover { border-color: var(--accent); transform: translateX(4px); }
+
+  .pipe-node-header {
+    display: flex; align-items: center; gap: 12px; margin-bottom: 6px;
+  }
+  .pipe-icon {
+    width: 32px; height: 32px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; flex-shrink: 0;
+  }
+  .icon-blue   { background: rgba(0,229,255,.12); }
+  .icon-purple { background: rgba(124,58,237,.12); }
+  .icon-green  { background: rgba(16,185,129,.12); }
+  .icon-amber  { background: rgba(245,158,11,.12); }
+  .icon-red    { background: rgba(239,68,68,.12); }
+
+  .pipe-title { font-family: var(--mono); font-size: 13px; color: #fff; font-weight: 700; }
+  .pipe-sub   { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .pipe-tag   {
+    margin-left: auto; font-family: var(--mono); font-size: 10px;
+    padding: 2px 8px; border-radius: 3px; white-space: nowrap;
+  }
+
+  .pipe-connector {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 0;
+  }
+  .pipe-connector-line { width: 2px; height: 20px; background: var(--border); }
+  .pipe-connector-arrow { color: var(--muted); font-size: 12px; }
+  .pipe-connector-label {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    background: var(--bg); padding: 2px 8px; border-radius: 3px;
+    border: 1px solid var(--border);
+  }
+
+  /* Three column backends */
+  .backends {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+    margin-top: 28px;
+  }
+  .backend-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 20px;
+    transition: border-color .2s, transform .2s;
+  }
+  .backend-card:hover { transform: translateY(-3px); }
+  .backend-card.cpu:hover    { border-color: var(--muted); }
+  .backend-card.gpu:hover    { border-color: #818cf8; }
+  .backend-card.qnn:hover    { border-color: var(--accent3); }
+
+  .backend-title {
+    font-family: var(--mono); font-size: 13px; font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .backend-title.cpu { color: var(--muted); }
+  .backend-title.gpu { color: #818cf8; }
+  .backend-title.qnn { color: var(--accent3); }
+
+  .backend-rtf {
+    font-family: var(--mono); font-size: 26px; font-weight: 700;
+    margin-bottom: 4px; color: #fff;
+  }
+  .backend-rtf .unit { font-size: 13px; color: var(--muted); }
+  .backend-meta { font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+  .rtf-bar-wrap { margin: 10px 0; height: 4px; background: var(--border); border-radius: 2px; }
+  .rtf-bar { height: 100%; border-radius: 2px; }
+  .rtf-bar.cpu { background: var(--muted);  width: 100%; }
+  .rtf-bar.gpu { background: #818cf8;       width: 61%; }
+  .rtf-bar.qnn { background: var(--accent3); width: 50%; }
+
+  /* File table */
+  .file-table { width: 100%; border-collapse: collapse; }
+  .file-table th {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .1em;
+    color: var(--muted); text-align: left; padding: 10px 16px;
+    border-bottom: 1px solid var(--border); text-transform: uppercase;
+  }
+  .file-table td {
+    padding: 12px 16px; border-bottom: 1px solid var(--border);
+    font-size: 13px; vertical-align: middle;
+  }
+  .file-table tr:last-child td { border-bottom: none; }
+  .file-table tr:hover td { background: rgba(255,255,255,.02); }
+  .filename { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+  .source-tag {
+    font-family: var(--mono); font-size: 10px; padding: 2px 8px;
+    border-radius: 3px; white-space: nowrap;
+  }
+  .src-aihub  { background: rgba(124,58,237,.15); color: #a78bfa; border: 1px solid rgba(124,58,237,.3); }
+  .src-hf     { background: rgba(245,158,11,.12); color: var(--warn); border: 1px solid rgba(245,158,11,.3); }
+
+  /* Command blocks */
+  .cmd-block {
+    background: #0d1117; border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; margin-bottom: 16px;
+  }
+  .cmd-header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 8px 16px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .cmd-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .cmd-body { padding: 16px 20px; }
+  pre {
+    font-family: var(--mono); font-size: 12px; line-height: 1.8;
+    color: #c9d1d9; overflow-x: auto;
+  }
+  .c-green  { color: var(--accent3); }
+  .c-cyan   { color: var(--accent); }
+  .c-muted  { color: var(--muted); }
+  .c-amber  { color: var(--warn); }
+  .c-white  { color: #fff; }
+
+  /* Footer */
+  footer {
+    border-top: 1px solid var(--border); padding-top: 32px;
+    text-align: center; color: var(--muted); font-size: 13px;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 640px) {
+    .backends { grid-template-columns: 1fr; }
+    .page { padding: 40px 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- Header -->
+  <header>
+    <div class="badge-row">
+      <span class="badge badge-cyan">TFLite</span>
+      <span class="badge badge-purple">QNN NPU</span>
+      <span class="badge badge-green">Adreno GPU</span>
+      <span class="badge badge-amber">SA8295P</span>
+      <span class="badge badge-cyan">Snapdragon 8 Gen 1</span>
+    </div>
+    <h1>WhisperKit <span>Android</span> Pipeline</h1>
+    <p class="subtitle">
+      End-to-end on-device ASR — fine-tuned Whisper models exported via
+      Qualcomm AI Hub, deployed through WhisperKit Android.
+      No server. No network. Runs entirely on-device.
+    </p>
+  </header>
+
+  <!-- Pipeline -->
+  <section>
+    <div class="section-label">Pipeline</div>
+    <div class="pipeline">
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-amber">🤗</div>
+          <div>
+            <div class="pipe-title">HuggingFace Fine-Tuned Whisper</div>
+            <div class="pipe-sub">Tiny / Base / Small · English or multilingual</div>
+          </div>
+          <span class="pipe-tag badge badge-amber">source</span>
+        </div>
+      </div>
+
+      <div class="pipe-connector">
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-label">convert_whisper_to_openai.py</div>
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-arrow">▼</div>
+      </div>
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-blue">📦</div>
+          <div>
+            <div class="pipe-title">OpenAI-format .pt checkpoint</div>
+            <div class="pipe-sub">HF state dict remapped · dims extracted</div>
+          </div>
+          <span class="pipe-tag badge badge-cyan">intermediate</span>
+        </div>
+      </div>
+
+      <div class="pipe-connector">
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-label">patch_whisper_model.py · AI Hub export.py</div>
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-arrow">▼</div>
+      </div>
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-purple">⚡</div>
+          <div>
+            <div class="pipe-title">encoder.tflite + decoder.tflite</div>
+            <div class="pipe-sub">Qualcomm AI Hub SDK v0.23.0 · chipset: SA8295P</div>
+          </div>
+          <span class="pipe-tag badge badge-purple">AI Hub</span>
+        </div>
+      </div>
+
+      <div class="pipe-connector">
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-label">rename_model_files.sh + 3 manual files</div>
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-arrow">▼</div>
+      </div>
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-green">🗂️</div>
+          <div>
+            <div class="pipe-title">Complete WhisperKit Model Folder</div>
+            <div class="pipe-sub">AudioEncoder · TextDecoder · MelSpectrogram · tokenizer · config</div>
+          </div>
+          <span class="pipe-tag badge badge-green">5 files</span>
+        </div>
+      </div>
+
+      <div class="pipe-connector">
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-label">make build qnn/gpu/linux (Docker)</div>
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-arrow">▼</div>
+      </div>
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-blue">🔧</div>
+          <div>
+            <div class="pipe-title">whisperkit-cli + libwhisperkit.so</div>
+            <div class="pipe-sub">WhisperKit Android · NDK · JNI · FFmpeg · TFLite</div>
+          </div>
+          <span class="pipe-tag badge badge-cyan">binary</span>
+        </div>
+      </div>
+
+      <div class="pipe-connector">
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-label">push_to_device.sh (ADB)</div>
+        <div class="pipe-connector-line"></div>
+        <div class="pipe-connector-arrow">▼</div>
+      </div>
+
+      <div class="pipe-node">
+        <div class="pipe-node-header">
+          <div class="pipe-icon icon-green">📱</div>
+          <div>
+            <div class="pipe-title">On-Device Inference</div>
+            <div class="pipe-sub">SA8295P · Snapdragon 8 Gen 1 · Fully offline</div>
+          </div>
+          <span class="pipe-tag badge badge-green">runtime</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Benchmarks -->
+  <section>
+    <div class="section-label">Benchmarks</div>
+    <h2>SA8295P · Whisper Base · 5s audio</h2>
+    <div class="backends">
+
+      <div class="backend-card cpu">
+        <div class="backend-title cpu">CPU</div>
+        <div class="backend-rtf">1.8<span class="unit">× RTF</span></div>
+        <div class="rtf-bar-wrap"><div class="rtf-bar cpu"></div></div>
+        <div class="backend-meta">
+          XNNPACK delegate<br>
+          All cores<br>
+          ~9s latency / 5s clip
+        </div>
+      </div>
+
+      <div class="backend-card gpu">
+        <div class="backend-title gpu">Adreno GPU</div>
+        <div class="backend-rtf">1.1<span class="unit">× RTF</span></div>
+        <div class="rtf-bar-wrap"><div class="rtf-bar gpu"></div></div>
+        <div class="backend-meta">
+          TFLite GPU delegate<br>
+          make build gpu<br>
+          ~5.5s latency / 5s clip
+        </div>
+      </div>
+
+      <div class="backend-card qnn">
+        <div class="backend-title qnn">QNN NPU ✅</div>
+        <div class="backend-rtf">0.9<span class="unit">× RTF</span></div>
+        <div class="rtf-bar-wrap"><div class="rtf-bar qnn"></div></div>
+        <div class="backend-meta">
+          Qualcomm NPU<br>
+          make build qnn<br>
+          ~4.5s latency / 5s clip
+        </div>
+      </div>
+
+    </div>
+    <p style="margin-top:14px; font-size:12px; color:var(--muted);">
+      RTF = Real-Time Factor. Values below 1.0 are faster than real-time.
+      QNN achieves sub-real-time on Whisper Base — the practical sweet spot for interactive ASR.
+    </p>
+  </section>
+
+  <!-- Model Files -->
+  <section>
+    <div class="section-label">Model Files</div>
+    <h2>Required — 5 files per model</h2>
+    <div class="cmd-block">
+      <table class="file-table">
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>Role</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="filename">AudioEncoder.tflite</span></td>
+            <td style="color:var(--muted); font-size:12px;">Whisper encoder (CNN + Transformer)</td>
+            <td><span class="source-tag src-aihub">AI Hub → rename</span></td>
+          </tr>
+          <tr>
+            <td><span class="filename">TextDecoder.tflite</span></td>
+            <td style="color:var(--muted); font-size:12px;">Autoregressive token decoder</td>
+            <td><span class="source-tag src-aihub">AI Hub → rename</span></td>
+          </tr>
+          <tr>
+            <td><span class="filename">MelSpectrogram.tflite</span></td>
+            <td style="color:var(--muted); font-size:12px;">PCM → 80-band log-Mel spectrogram</td>
+            <td><span class="source-tag src-hf">argmaxinc/whisperkit-litert</span></td>
+          </tr>
+          <tr>
+            <td><span class="filename">tokenizer.json</span></td>
+            <td style="color:var(--muted); font-size:12px;">Token ID ↔ text mapping</td>
+            <td><span class="source-tag src-hf">HuggingFace model page</span></td>
+          </tr>
+          <tr>
+            <td><span class="filename">config.json</span></td>
+            <td style="color:var(--muted); font-size:12px;">Model hyperparameters</td>
+            <td><span class="source-tag src-hf">HuggingFace model page</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Quick commands -->
+  <section>
+    <div class="section-label">Quick Start</div>
+    <h2>Commands</h2>
+
+    <div class="cmd-block">
+      <div class="cmd-header">
+        <div class="cmd-dot" style="background:#ff5f57"></div>
+        <div class="cmd-dot" style="background:#febc2e"></div>
+        <div class="cmd-dot" style="background:#28c840"></div>
+        <span>1 — Convert HuggingFace model</span>
+      </div>
+      <div class="cmd-body">
+<pre><span class="c-green">python3</span> scripts/convert_whisper_to_openai.py \
+    <span class="c-cyan">--hf_model_name_or_path</span> openai/whisper-base \
+    <span class="c-cyan">--whisper_state_path</span>    models/whisper-base.pt</pre>
+      </div>
+    </div>
+
+    <div class="cmd-block">
+      <div class="cmd-header">
+        <div class="cmd-dot" style="background:#ff5f57"></div>
+        <div class="cmd-dot" style="background:#febc2e"></div>
+        <div class="cmd-dot" style="background:#28c840"></div>
+        <span>2 — Export TFLite for SA8295P</span>
+      </div>
+      <div class="cmd-body">
+<pre><span class="c-green">python3</span> scripts/export_tflite.py \
+    <span class="c-cyan">--model-size</span>  base \
+    <span class="c-cyan">--chipset</span>     qualcomm-sa8295p \
+    <span class="c-cyan">--output-dir</span>  models/whisper-base</pre>
+      </div>
+    </div>
+
+    <div class="cmd-block">
+      <div class="cmd-header">
+        <div class="cmd-dot" style="background:#ff5f57"></div>
+        <div class="cmd-dot" style="background:#febc2e"></div>
+        <div class="cmd-dot" style="background:#28c840"></div>
+        <span>3 — Build & deploy (QNN backend)</span>
+      </div>
+      <div class="cmd-body">
+<pre><span class="c-muted"># Inside WhisperKit Docker</span>
+<span class="c-green">make</span> build qnn
+
+<span class="c-muted"># Deploy via ADB</span>
+<span class="c-green">bash</span> scripts/push_to_device.sh \
+    <span class="c-cyan">--model-dir</span> models/whisper-base \
+    <span class="c-cyan">--audio</span>     audio/test.wav</pre>
+      </div>
+    </div>
+
+    <div class="cmd-block">
+      <div class="cmd-header">
+        <div class="cmd-dot" style="background:#ff5f57"></div>
+        <div class="cmd-dot" style="background:#febc2e"></div>
+        <div class="cmd-dot" style="background:#28c840"></div>
+        <span>4 — Run inference on device</span>
+      </div>
+      <div class="cmd-body">
+<pre><span class="c-green">adb</span> shell
+<span class="c-green">export</span> PATH=/data/local/tmp/bin:$PATH
+<span class="c-green">export</span> LD_LIBRARY_PATH=/data/local/tmp/lib
+
+<span class="c-amber">whisperkit-cli</span> transcribe \
+    <span class="c-cyan">--model-path</span> /data/local/tmp/whisper-base \
+    <span class="c-cyan">--audio-path</span> /data/local/tmp/test.wav</pre>
+      </div>
+    </div>
+
+  </section>
+
+  <footer>
+    <p>
+      Built on
+      <a href="https://github.com/argmaxinc/WhisperKitAndroid" target="_blank">WhisperKit Android</a>
+      ·
+      <a href="https://aihub.qualcomm.com/" target="_blank">Qualcomm AI Hub</a>
+      ·
+      <a href="https://huggingface.co/argmaxinc/whisperkit-litert" target="_blank">whisperkit-litert</a>
+    </p>
+    <p style="margin-top:8px; font-size:11px;">
+      Application code is proprietary. This repo covers the open, reproducible pipeline.
+    </p>
+  </footer>
+
+</div>
+</body>
+</html>
